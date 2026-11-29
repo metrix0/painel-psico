@@ -739,3 +739,12 @@ input,textarea,select{transition:border-color .2s ease,box-shadow .2s ease,backg
 .agenda-day-summary .session-summary-meta{white-space:nowrap}
 @media(max-width:750px){.agenda-day-summary{padding:10px 13px;gap:8px}.agenda-day-summary .session-summary-main strong{font-size:12px}.agenda-day-shortcuts .btn{padding:5px 8px}}
 @media print{.agenda-day-shortcuts,.agenda-day-summary .session-summary-toggle{display:none}.agenda-day-list[hidden]{display:block!important}}
+
+/* Installation is available on the login screen and sidebar, never over patient content. */
+.pwa-install{min-width:0;display:flex;flex-direction:column;gap:6px}
+.pwa-install-trigger{display:flex;align-items:center;justify-content:center;gap:9px;width:100%}
+.pwa-install-sidebar .pwa-install-trigger{justify-content:flex-start}
+.pwa-install-trigger svg{flex:none}
+.pwa-install-help{font-size:11px;line-height:1.5;color:var(--muted);padding:8px 10px;border-radius:9px;background:var(--brand3)}
+.pwa-install-sidebar .pwa-install-help{background:rgba(255,255,255,.09);color:#e3f0ea}
+@media print{.pwa-install{display:none!important}}

@@ -16,6 +16,7 @@ import ReportPanel from "../components/ReportPanel";
 import ReportSettings from "../components/ReportSettings";
 import DatePicker from "../components/DatePicker";
 import AgendaPanel from "../components/AgendaPanel";
+import { PwaInstallButton } from "../components/PwaInstall";
 import AgendaSettings from "../components/AgendaSettings";
 import UserAccessSettings from "../components/UserAccessSettings";
 import {
@@ -1240,6 +1241,7 @@ export default function Home() {
         <InputField label="Senha" type="password" value={password} onChange={setPassword} />
         <button className="btn primary full-btn" disabled={busy}>{busy ? "Entrando..." : "Entrar"}</button>
         <button type="button" className="text-btn" disabled={busy} onClick={requestPasswordReset}>Definir ou recuperar senha</button>
+        <PwaInstallButton />
         {notice && <p className="error" role="status">{notice}</p>}
       </form>
     </div>
@@ -1314,6 +1316,7 @@ export default function Home() {
           <button type="button" className={"settings-link" + (tab === "configuracoes" ? " active" : "")}
             aria-current={tab === "configuracoes" ? "page" : undefined}
             onClick={() => openTab("configuracoes")}><SidebarIcon name="settings" />Configurações</button>
+          <PwaInstallButton sidebar />
           <button className="signout" onClick={signOut}><SidebarIcon name="log-out" />Sair</button>
         </div>
       </aside>
