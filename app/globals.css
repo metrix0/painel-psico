@@ -726,3 +726,16 @@ input,textarea,select{transition:border-color .2s ease,box-shadow .2s ease,backg
   .oneoff-schedule-actions{width:100%;justify-content:space-between}
   .oneoff-remove{grid-column:auto}
 }
+
+/* Agenda weekday shortcuts and existing session-summary disclosure. */
+.agenda-count-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px}
+.agenda-day-shortcuts{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:5px;margin-left:auto}
+.agenda-day-shortcuts .btn{min-height:30px;padding:5px 9px;font-size:11px}
+.agenda-day{scroll-margin-top:76px}
+.agenda-day-heading{margin:0;font-size:14px}
+.agenda-day-summary{padding:12px 18px}
+.agenda-day-summary.is-open{border-bottom:1px solid var(--line)}
+.agenda-day-summary .session-summary-main strong{text-transform:capitalize;font-size:14px}
+.agenda-day-summary .session-summary-meta{white-space:nowrap}
+@media(max-width:750px){.agenda-day-summary{padding:10px 13px;gap:8px}.agenda-day-summary .session-summary-main strong{font-size:12px}.agenda-day-shortcuts .btn{padding:5px 8px}}
+@media print{.agenda-day-shortcuts,.agenda-day-summary .session-summary-toggle{display:none}.agenda-day-list[hidden]{display:block!important}}

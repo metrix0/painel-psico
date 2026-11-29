@@ -8,6 +8,8 @@ import {
 import { hourLabel, slotHoursForDate } from "../lib/agendaSettings.mjs";
 import { nonRepeating, plannedAppointments } from "../lib/appointmentSchedule.mjs";
 
+const WEEKDAY_SHORT = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+
 const STATUS_LABEL = {
   realizada: "Realizada",
   faltou: "Faltou",
@@ -70,6 +72,13 @@ function PatientAppointment({ entry, photoUrl, onOpen }) {
 export default function AgendaPanel({ patients, sessions, schedule, patientPhotoUrls, onOpenPatient, loading, error }) {
   const [monday, setMonday] = useState(() => weekStart(localISO()));
   const [filter, setFilter] = useState("");
+  const [collapsedDays, setCollapsedDays] = useState({});
+
+  function jumpToDay(date) {
+    setCollapsedDays(current => ({ ...current, [date]: false }));
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById("agenda-day-" + date)?.scrollIntoView({ block: "start", behavior: reducedMotion ? "instant" : "smooth" });
+  }
   const days = agendaWeek(patients, sessions, monday);
   const normalized = filter.trim().toLocaleLowerCase("pt-BR");
   const shownDays = days.map(day => ({
@@ -100,19 +109,39 @@ export default function AgendaPanel({ patients, sessions, schedule, patientPhoto
     {loading && <p className="muted" role="status">Carregando agenda…</p>}
     {error && <p className="notification save-error" role="alert">Não foi possível carregar as sessões da agenda: {error}</p>}
     {!loading && !error && <>
-      <p className="agenda-count">{appointmentsCount} {appointmentsCount === 1 ? "consulta" : "consultas"} nesta semana</p>
+      <div className="agenda-count-row">
+        <p className="agenda-count">{appointmentsCount} {appointmentsCount === 1 ? "consulta" : "consultas"} nesta semana</p>
+        <nav className="agenda-day-shortcuts" aria-label="Ir para o dia da semana">
+          {shownDays.map((day, index) => <button type="button" className="btn" key={day.date}
+            aria-label={"Ir para " + formatAgendaDate(day.date, { weekday: "long" })}
+            onClick={() => jumpToDay(day.date)}>{WEEKDAY_SHORT[index]}</button>)}
+        </nav>
+      </div>
       <div className="agenda-days">
         {shownDays.map(day => {
           const configured = slotHoursForDate(schedule, day.date).map(hourLabel);
           const timed = day.appointments.map(entry => entry.time).filter(Boolean);
           const hours = [...new Set([...configured, ...timed])].sort();
           const withoutTime = day.appointments.filter(entry => !entry.time);
-          return <section className="agenda-day card" key={day.date}>
-            <div className="agenda-day-header">
-              <h2>{formatAgendaDate(day.date, { weekday: "long", day: "2-digit", month: "long" })}</h2>
-              <span>{day.appointments.length} {day.appointments.length === 1 ? "consulta" : "consultas"}</span>
-            </div>
-            <div className="agenda-day-list">
+          const open = !collapsedDays[day.date];
+          const dayLabel = formatAgendaDate(day.date, { weekday: "long", day: "2-digit", month: "long" });
+          const detailsId = "agenda-day-details-" + day.date;
+          return <section className="agenda-day card" id={"agenda-day-" + day.date} key={day.date}>
+            <h2 className="agenda-day-heading">
+              <button type="button" className={"session-summary agenda-day-summary" + (open ? " is-open" : "")}
+                aria-expanded={open} aria-controls={detailsId}
+                onClick={() => setCollapsedDays(current => ({ ...current, [day.date]: !current[day.date] }))}>
+                <span className="session-summary-main"><strong>{dayLabel}</strong></span>
+                <span className="session-summary-meta">{day.appointments.length} {day.appointments.length === 1 ? "consulta" : "consultas"}</span>
+                <span className="session-summary-toggle" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </span>
+              </button>
+            </h2>
+            <div className="agenda-day-list" id={detailsId} hidden={!open}>
               {!hours.length && !withoutTime.length && <div className="agenda-no-hours">Sem horários de atendimento configurados.</div>}
               {hours.map(hour => {
                 const scheduled = configured.includes(hour);
