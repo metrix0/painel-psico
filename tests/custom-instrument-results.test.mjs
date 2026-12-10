@@ -40,3 +40,11 @@ test('chart contains actual score and valid range; blank result has no marker',(
   assert.match(carsChartSvg(15),/15 pontos/);
   assert.match(carsChartSvg(60),/60 pontos/);
 });
+
+test('empty graph displays scale without a score or marker',()=>{
+  const svg=carsChartSvg(null,true);
+  assert.match(svg,/COTAÇÃO TOTAL/);
+  assert.match(svg,/Leve\/moderado/);
+  assert.doesNotMatch(svg,/pontos<\/text>/);
+  assert.doesNotMatch(svg,/#9f2525/);
+});
