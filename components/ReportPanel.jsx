@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { reportBlocks, reportFilename } from '../lib/reportContent.mjs';
 import { InstrumentTable } from './InstrumentTables';
+import CustomInstrumentResult from './CustomInstrumentResult';
 const active=report=>['generating','reviewing'].includes(report?.status);
 const stamp=value=>new Date(value).toLocaleString('pt-BR');
 async function invoke(body){
@@ -91,6 +92,6 @@ export default function ReportPanel({patientId,beforeGenerate,conclusion,onConcl
     </div>
     <details className="card report-tools report-clinician-notes"><summary>Conclusão registrada pela profissional</summary><div className="cardbody"><label className="field"><span>Informações clínicas para considerar na próxima geração</span><textarea value={conclusion||''} onChange={e=>onConclusionChange(e.target.value)} rows={5}/></label><p className="muted">Salva automaticamente na ficha. Para incorporar alterações ao laudo, gere uma nova versão.</p></div></details>
     {loading?<p role="status">Carregando laudos…</p>:!report&&!job?<div className="card cardbody report-tools"><h3>{selectedId?'Abrindo versão…':'Seu laudo começa com os registros do paciente'}</h3><p>Use Gerar Laudo para criar uma versão com o modelo configurado. As versões anteriores são preservadas.</p></div>:null}
-    {report&&<article className="paper">{reportBlocks(report).map((block,i)=>block.type==='heading'?(block.level===1?<h1 key={i}>{block.text}</h1>:block.level===2?<h2 key={i}>{block.text}</h2>:<h3 key={i}>{block.text}</h3>):block.type==='table'?<InstrumentTable key={i} table={block.table} readOnly/>:<p key={i} className={(block.metadata?'report-meta-line ':'')+(block.signature?'report-signature':'')}>{block.text}</p>)}</article>}
+    {report&&<article className="paper">{reportBlocks(report).map((block,i)=>block.type==='heading'?(block.level===1?<h1 key={i}>{block.text}</h1>:block.level===2?<h2 key={i}>{block.text}</h2>:<h3 key={i}>{block.text}</h3>):block.type==='table'?<InstrumentTable key={i} table={block.table} readOnly/>:block.type==='custom-result'?<CustomInstrumentResult key={i} result={block.result} readOnly/>:<p key={i} className={(block.metadata?'report-meta-line ':'')+(block.signature?'report-signature':'')}>{block.text}</p>)}</article>}
   </div>;
 }

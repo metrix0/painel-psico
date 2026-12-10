@@ -6,7 +6,9 @@ import { useAutosave } from "../lib/useAutosave";
 import QuestionAnswerInput from "../components/QuestionAnswerInput";
 import { patientAnamneseSnapshot, selectPatientAnamnese } from "../lib/anamneseVersions.mjs";
 import SidebarIcon from "../components/SidebarIcon";
-import { InstrumentTable, TableEditor } from "../components/InstrumentTables";
+import { TableEditor } from "../components/InstrumentTables";
+import CustomInstrumentResult from "../components/CustomInstrumentResult";
+import { customInstrumentResult } from "../lib/customInstrumentResults.mjs";
 import { createTable, instantiateTables } from "../lib/instrumentTables.mjs";
 import InstrumentFormEditor from "../components/InstrumentFormEditor";
 import ChoiceOptionsEditor from "../components/ChoiceOptionsEditor";
@@ -1481,7 +1483,7 @@ export default function Home() {
                     {expandedInstrumentTemplates[t.id] && <div id={"instrument-template-details-" + t.id} className="session-details">
                       <InputField label="Nome do instrumento" value={t.name} onChange={name => changeTemplate(t.id, { name })} />
                       <InputField label="Área avaliada" value={t.category} onChange={category => changeTemplate(t.id, { category })} />
-                      {(t.tables || []).map(table => <TableEditor key={table.id} table={table}
+                      {(t.tables || []).map(table => customInstrumentResult(t, table) ? <CustomInstrumentResult key={table.id} instrument={t} table={table} readOnly /> : <TableEditor key={table.id} table={table}
                         onChange={next => changeTemplate(t.id, { tables: t.tables.map(item => item.id === table.id ? next : item) })}
                         onRemove={() => { if (window.confirm("Remover esta tabela do modelo?")) changeTemplate(t.id, { tables: t.tables.filter(item => item.id !== table.id) }); }} />)}
                       <button type="button" className="btn soft" onClick={() => changeTemplate(t.id, { tables: [...(t.tables || []), createTable()] })}>+ Adicionar tabela</button>
@@ -1802,7 +1804,7 @@ export default function Home() {
                         <option value="" disabled>Selecione uma sessão</option>
                         {sessions.map(s => <option key={s.id} value={s.id}>{s.title || "Sessão"} — {formatDate(s.occurred_on)}</option>)}
                       </select></label>
-                      {(i.tables || []).map(table => <InstrumentTable key={table.id} table={table}
+                      {(i.tables || []).map(table => <CustomInstrumentResult key={table.id} instrument={i} table={table}
                         onChange={next => changeInstrument(i.id, "tables", i.tables.map(item => item.id === table.id ? next : item))} />)}
                       <label className="question"><span>Observações</span><textarea aria-label="Observações" value={i.notes || ""} onChange={e => changeInstrument(i.id, "notes", e.target.value)} /></label>
                       <InstrumentDelivery instrument={i} sessions={sessions} busy={busy} onAction={instrumentAction}
