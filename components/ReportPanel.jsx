@@ -17,7 +17,6 @@ export default function ReportPanel({patientId,beforeGenerate,conclusion,onConcl
   const [versions,setVersions]=useState([]),[selectedId,setSelectedId]=useState(''),[report,setReport]=useState(null);
   const [job,setJob]=useState(null),[loading,setLoading]=useState(true),[starting,setStarting]=useState(false),[downloading,setDownloading]=useState(false);
   const [error,setError]=useState(''),[warning,setWarning]=useState(''),[stale,setStale]=useState(false);
-  const warnings=report?.validation?.review?.issues?.filter(i=>i.severity==='warning')||[];
   const mounted=useRef(true),requestId=useRef(null);
   const refresh=useCallback(async(preferred)=>{
     const {data,error}=await supabase.from('psico_reports').select('id,status,source_hash,created_at,completed_at,error_message,validation,model').eq('patient_id',patientId).order('created_at',{ascending:false}).limit(50);
@@ -92,14 +91,6 @@ export default function ReportPanel({patientId,beforeGenerate,conclusion,onConcl
           <strong>{report.error_message}</strong>
           <ul>{report.validation.errors.map((issue,i)=><li key={i}>{issue}</li>)}</ul>
         </div>}
-        {warnings.length>0&&<div className="report-warning" role="status">
-          <strong>Para revisão da profissional</strong>
-          <ul>{warnings.map((issue,i)=><li key={i}>{issue.message}</li>)}</ul>
-        </div>}
-        {!!report?.document?.limitations?.length&&<details className="report-validation">
-          <summary>Limitações registradas · Uso interno</summary>
-          <ul>{report.document.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul>
-        </details>}
         {report&&<>
           {stale&&<p className="report-warning" role="status">Os registros ou o modelo foram alterados após esta geração. Gere uma nova versão para incluir as alterações.</p>}
           {report.status==='ready'&&<div className="actions"><button className="btn primary" disabled={downloading} onClick={download}>{downloading?'Preparando Word…':'Baixar DOCX'}</button><button className="btn" onClick={()=>window.print()}>Imprimir / PDF</button></div>}
