@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeSnapshot, sourceHash, validateReport, REPORT_VERSION, extractResponse, documentSchema } from '../supabase/functions/_shared/reportCore.mjs';
+import { reportStep, generationPrompt, makeSnapshot, sourceHash, validateReport, REPORT_VERSION, extractResponse, documentSchema } from '../supabase/functions/_shared/reportCore.mjs';
 import { reportBlocks } from '../lib/reportContent.mjs';
 const raw={patient:{id:'p',name:'Paciente fictício',birth_date:'2015-02-03',anamnese:{motivo:'Dificuldade escolar. Registro de 3 tarefas.'}},sessions:[{id:'s1',occurred_on:'2026-10-01',duration_minutes:50,notes:'Entrevista'},{id:'s2',occurred_on:'2026-10-08',duration_minutes:40,notes:''}],instruments:[{id:'i1',name:'Questionário',status:'Pendente',tables:[]}],forms:[{id:'f1',answers:{a:'Resposta familiar'}}],settings:{}};
 const snapshot=makeSnapshot(raw);
@@ -57,4 +57,79 @@ test('multiple scored domains require substantive interpretation rather than one
   const errors=validateReport(d,scored).join(' | ');
   assert.match(errors,/Análise insuficiente de domínios/);
   assert.match(errors,/Descrição clínica excessivamente resumida/);
+});
+
+test('doses match exact quotes across spacing, capitalization and bare numeric claims',()=>{
+  const s=makeSnapshot({...raw,patient:{...raw.patient,anamnese:{note:'60mg e 3ml. Escore de 12,5 %.'}}});
+  const d=valid();
+  d.demand[0].text='60 mg e 3 mL.';
+  d.limitations=['12,5%'];
+  d.numeric_claims=['60mg','3ml','12,5 %'].map(literal=>({literal,quote:literal,source_ref:'patient'}));
+  assert.deepEqual(validateReport(d,s),[]);
+  d.numeric_claims[0].literal='60';
+  d.numeric_claims[1].literal='3 mL';
+  assert.deepEqual(validateReport(d,s),[]);
+  for(const wrong of ['60 mL','3 mg','600 mg','6 mg']){
+    d.demand[0].text=wrong;
+    assert.match(validateReport(d,s).join(),/Número sem evidência/);
+  }
+});
+test('substrings, fabricated units and changed quotes cannot justify a dose',()=>{
+  const s=makeSnapshot({...raw,patient:{...raw.patient,anamnese:{note:'130mg'}}});
+  const d=valid();
+  for(const [literal,quote] of [['30mg','30mg'],['13','13'],['130ml','130mg'],['130mg','130 mg']]){
+    d.demand[0].text=literal;
+    d.numeric_claims=[{literal,quote,source_ref:'patient'}];
+    assert.match(validateReport(d,s).join(),/Evidência numérica inválida/);
+  }
+});
+const rejected={passed:false,issues:[{severity:'error',source_refs:['patient'],message:'Histórico incompleto.'}]};
+const accepted={passed:true,issues:[]};
+const initial={stage:'generating',attempt:1};
+test('both types of rejection share two corrections, preserving the snapshot, errors and draft',()=>{
+  const bad=valid();bad.conclusion[0].text='Percentil 99.';
+  let step=reportStep(initial,bad,snapshot);
+  assert.equal(step.stage,'generating');assert.equal(step.attempt,2);
+  const input=JSON.parse(generationPrompt(snapshot,step.errors,step.candidate).input);
+  assert.deepEqual(input.previous_draft,bad);
+  assert.deepEqual(input.corrections_required,['Número sem evidência: 99']);
+  assert.deepEqual(input.snapshot.patient,snapshot.patient);
+  step=reportStep(step,valid(),snapshot);
+  assert.equal(step.stage,'reviewing');assert.equal(step.attempt,2);
+  step=reportStep(step,rejected,snapshot);
+  assert.equal(step.stage,'generating');assert.equal(step.attempt,3);
+  assert.deepEqual(step.errors,['Histórico incompleto.']);
+  step=reportStep(step,valid(),snapshot);
+  assert.equal(step.stage,'reviewing');
+  step=reportStep(step,accepted,snapshot);
+  assert.equal(step.stage,'ready');assert.equal(step.attempt,3);
+});
+test('three rejected reviews stop with flagged draft, no professional closing or Word export',async()=>{
+  let step=initial;
+  for(let i=1;i<=3;i++){
+    step=reportStep(step,valid(),snapshot);
+    assert.equal(step.attempt,i);
+    step=reportStep(step,rejected,snapshot);
+  }
+  assert.equal(step.stage,'failed');assert.deepEqual(step.candidate,valid());
+  assert.throws(()=>reportStep(step,valid(),snapshot));
+  const report={status:'failed',document:step.candidate,source_snapshot:snapshot};
+  assert.ok(!reportBlocks(report).some(b=>b.signature||b.text==='Termo de entrega'));
+  const {createReportDocument}=await import('../lib/reportDocx.mjs');
+  assert.throws(()=>createReportDocument(report),/não foi validada/);
+});
+test('wrong patient and malformed output cannot be shown or reused, never approved by review',()=>{
+  for(const d of [null,{...valid(),patient_id:'unknown'},{...valid(),analysis:null}]){
+    const failed=reportStep({stage:'generating',attempt:3},d,snapshot);
+    assert.equal(failed.stage,'failed');assert.equal(failed.candidate,null);
+    assert.notEqual(reportStep({stage:'reviewing',attempt:1,candidate:d},accepted,snapshot).stage,'ready');
+  }
+});
+test('review must be well formed with valid references and no blocking errors',()=>{
+  const step=reportStep(initial,valid(),snapshot);
+  for(const review of [null,{passed:true,issues:[{}]},{passed:false,issues:[]},{...rejected,passed:true},
+    {passed:true,issues:[{message:'Teste',severity:'warning',source_refs:['unknown']}]}]){
+    assert.equal(reportStep(step,review,snapshot).stage,'generating');
+  }
+  assert.equal(reportStep(step,{passed:true,issues:[{message:'Teste',severity:'warning',source_refs:['patient']}]},snapshot).stage,'ready');
 });

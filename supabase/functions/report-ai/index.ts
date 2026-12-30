@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0';
-import { REPORT_MODEL, REPORT_VERSION, DEFAULT_REPORT_SETTINGS, makeSnapshot, sourceHash, documentSchema, REVIEW_SCHEMA, generationPrompt, reviewPrompt, validateReport, extractResponse } from '../_shared/reportCore.mjs';
+import { REPORT_MODEL, REPORT_VERSION, DEFAULT_REPORT_SETTINGS, makeSnapshot, sourceHash, documentSchema, REVIEW_SCHEMA, generationPrompt, reviewPrompt, reportStep, extractResponse } from '../_shared/reportCore.mjs';
 
 const MAX_REPORT_AGE_MS=45*60*1000; // stale jobs may not start more paid stages
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, x-client-info, content-type','Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store'};
@@ -18,7 +18,7 @@ async function api(key:string,path:string,body?:unknown,method?:string){
   return data;
 }
 async function start(key:string,snapshot:any,stage:string,feedback:string[]=[],candidate?:unknown,audit?:(request:unknown)=>Promise<void>){
-  const prompt=stage==='generating'?generationPrompt(snapshot,feedback):reviewPrompt(snapshot,candidate);
+  const prompt=stage==='generating'?generationPrompt(snapshot,feedback,candidate):reviewPrompt(snapshot,candidate);
   const request={model:REPORT_MODEL,background:true,store:true,reasoning:{effort:'medium'},
     instructions:prompt.instructions,input:prompt.input,text:{format:{type:'json_schema',name:stage==='generating'?'neuropsychological_report':'report_fidelity_review',strict:true,schema:stage==='generating'?documentSchema(snapshot):REVIEW_SCHEMA}}};
   // Request includes clinical input but never credentials. Audit before any paid call.
@@ -74,7 +74,7 @@ Deno.serve(async(req:Request)=>{
         if(created.error.code==='P0001')throw new SafeError(created.error.message,429);
         throw new SafeError('Não foi possível iniciar a versão do laudo.',500);
       }
-      report=created.data;state={stage:'starting',attempt:1,usage:{}};
+      report=created.data;state={stage:'starting',attempt:1,usage:{},starting_at:Date.now()};
       await result(admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:state}));
       await logEvent(admin,report.id,'generating','request_created',{
         model:REPORT_MODEL,snapshot_bytes:new TextEncoder().encode(JSON.stringify(snapshot)).byteLength,
@@ -83,8 +83,8 @@ Deno.serve(async(req:Request)=>{
       const response=await start(key!,snapshot,'generating',[],undefined,
         reqBody=>logEvent(admin,report.id,'generating','provider_request',reqBody));
       state={...state,stage:'generating',response_id:response.id};
-      await result(admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:state}));
       await logEvent(admin,report.id,'generating','provider_created',response);
+      await result(admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:state}));
       return reply({report:publicReport(report)},202);
     }
     if(!validId(body.report_id))throw new SafeError('Laudo inválido.');
@@ -94,8 +94,9 @@ Deno.serve(async(req:Request)=>{
     state=await result(admin.rpc('psico_report_job_claim',{p_report_id:report.id}));
     if(!state)return reply({report:publicReport(report)});
     if(!state.response_id){
-      if(Date.now()-Date.parse(report.created_at)>120000)throw new SafeError('A geração foi interrompida antes da confirmação do modelo. Gere uma nova versão.',502);
-      await result(admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:state}));
+      if(['ready','failed'].includes(state.stage))return reply({report:publicReport(report)});
+      if(Date.now()-(state.starting_at||Date.parse(report.created_at))>120000)throw new SafeError('A geração foi interrompida antes da confirmação do modelo. Gere uma nova versão.',502);
+      // The caller starting the request owns this transition. Never overwrite its response ID.
       return reply({report:publicReport(report)});
     }
     key=await result(admin.rpc('psico_report_server_key'));
@@ -132,46 +133,47 @@ Deno.serve(async(req:Request)=>{
       return reply({report:publicReport(failed)});
     }
     const output=extractResponse(response),usage=addUsage(state.usage||{},response),snapshot=report.source_snapshot;
-    let errors:string[]=[],review:any=null;
-    if(state.stage==='generating')errors=validateReport(output,snapshot);
-    else {
-      review=output;
-      if(typeof review.passed!=='boolean'||!Array.isArray(review.issues))errors=['A revisão retornou um formato inválido.'];
-      else {
-        const refs=new Set(snapshot.sources.map((s:any)=>s.ref));
-        errors=review.issues.filter((x:any)=>x.severity==='error').map((x:any)=>x.message);
-        if(review.issues.some((x:any)=>(x.source_refs||[]).some((ref:string)=>!refs.has(ref))))errors.push('A revisão referenciou uma fonte desconhecida.');
-        if(!review.passed&&!errors.length)errors.push('A revisão não aprovou a fidelidade clínica.');
-        errors.push(...validateReport(state.candidate,snapshot));
-      }
-    }
-    if(errors.length){
-      await logEvent(admin,report.id,state.stage,'validation_failed',{errors,review,usage});
-      await erase(key!,state.response_id);
+    const step=reportStep(state,output,snapshot);
+    const {errors,review,candidate,attempt,stage}=step;
+    if(errors.length)await logEvent(admin,report.id,state.stage,'validation_failed',{attempt:state.attempt,errors,review,usage});
+    if(stage==='failed'){
       const failed=await result(admin.from('psico_reports').update({
-        status:'failed',error_message:'Esta geração não passou na verificação. Nenhuma nova chamada será feita automaticamente.',
-        validation:{version:REPORT_VERSION,errors,review,attempt:1},usage,completed_at:new Date().toISOString()
+        status:'failed',document:candidate,
+        error_message:candidate?'Rascunho não aprovado após duas correções. Confira as pendências.':'Não foi possível validar a estrutura ou a identificação do laudo.',
+        validation:{version:REPORT_VERSION,errors,review,attempt,has_draft:!!candidate},usage,completed_at:new Date().toISOString()
       }).eq('id',report.id).select('*').single());
-      await result(admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:{stage:'failed'}}));
+      report=failed;
+      await admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:{stage:'failed'}});
+      await erase(key!,state.response_id);
       return reply({report:publicReport(failed)});
     }
-    if(state.stage==='generating'){
-      const next=await start(key!,snapshot,'reviewing',[],output,
-        reqBody=>logEvent(admin,report.id,'reviewing','provider_request',reqBody));
-      await result(admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:{stage:'reviewing',response_id:next.id,attempt:state.attempt,usage,candidate:output}}));
-      await logEvent(admin,report.id,'reviewing','provider_created',next);
-      report=await result(admin.from('psico_reports').update({status:'reviewing',usage,validation:{version:REPORT_VERSION,attempt:state.attempt,deterministic_passed:true}}).eq('id',report.id).select('*').single());
-      await erase(key!,state.response_id);
+    if(stage==='generating'||stage==='reviewing'){
+      const previousId=state.response_id;
+      // Consume the previous response before POST. A timeout must never replay a paid stage.
+      const pending={stage,attempt,usage,starting_at:Date.now()};
+      await result(admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:pending}));
+      state=pending;
+      await erase(key!,previousId);
+      if(Date.now()-Date.parse(report.created_at)>MAX_REPORT_AGE_MS)throw new SafeError('O limite de 45 minutos foi atingido.',502);
+      report=await result(admin.from('psico_reports').update({
+        status:stage,usage,validation:{version:REPORT_VERSION,attempt,deterministic_passed:stage==='reviewing'}
+      }).eq('id',report.id).in('status',['generating','reviewing']).select('*').single());
+      const next=await start(key!,snapshot,stage,errors,candidate,
+        reqBody=>logEvent(admin,report.id,stage,'provider_request',reqBody));
+      if(!next?.id)throw new SafeError('O provedor não confirmou a solicitação.',502);
+      state={stage,attempt,usage,response_id:next.id,...(stage==='reviewing'?{candidate}:{})};
+      await logEvent(admin,report.id,stage,'provider_created',next);
+      await result(admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:state}));
       return reply({report:publicReport(report)});
     }
     const ready=await result(admin.from('psico_reports').update({status:'ready',document:state.candidate,usage,validation:{version:REPORT_VERSION,attempt:state.attempt,deterministic_passed:true,review,session_count:snapshot.sessions.length,instrument_count:snapshot.instruments.length,source_count:snapshot.sources.length},completed_at:new Date().toISOString()}).eq('id',report.id).select('*').single());
-    await logEvent(admin,report.id,state.stage,'completed',{usage,validation:ready.validation});
     report=ready;
+    await logEvent(admin,report.id,state.stage,'completed',{usage,validation:ready.validation});
     await erase(key!,state.response_id);
     await admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:{stage:'ready'}});
     return reply({report:publicReport(ready)});
   }catch(error){
-    if(report?.status==='ready')return reply({report:publicReport(report)});
+    if(report?.status==='ready'||report?.status==='failed')return reply({report:publicReport(report)});
     const safe=error instanceof SafeError?error:new SafeError('Não foi possível concluir a operação. Tente novamente.',502,false,{
       error_name:error instanceof Error?error.name:'UnknownError',
       error_message:error instanceof Error?error.message:String(error)
@@ -194,7 +196,7 @@ Deno.serve(async(req:Request)=>{
         await admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:state});
         return reply({report:publicReport(report),warning:safe.message});
       }
-      await admin.from('psico_reports').update({status:'failed',error_message:safe.message,completed_at:new Date().toISOString()}).eq('id',report.id);
+      await admin.from('psico_reports').update({status:'failed',error_message:safe.message,usage:state.usage||{},completed_at:new Date().toISOString()}).eq('id',report.id);
       if(key&&state.response_id)await erase(key,state.response_id);
       await admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:{stage:'failed'}});
     }
