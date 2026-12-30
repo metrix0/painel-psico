@@ -173,11 +173,11 @@ export function reportStep(state,output,snapshot){
     }
   }
   if(!errors.length)return {stage:review?'ready':'reviewing',attempt,candidate,errors,review};
-  // Do not show or feed back malformed documents or a different patient's identity.
+  if(attempt>MAX_CORRECTIONS)return {stage:'failed',attempt,candidate:null,errors:[...new Set(errors)],review};
+  // Only valid structures with matching identity can be sent back for correction.
   const usable=candidate?.patient_id===snapshot.patient.id&&candidate?.patient_name===snapshot.patient.name&&
     candidate?.schema_version===REPORT_VERSION&&!structureErrors(candidate,documentSchema(snapshot)).length;
-  const retry=attempt<=MAX_CORRECTIONS;
-  return {stage:retry?'generating':'failed',attempt:retry?attempt+1:attempt,
+  return {stage:'generating',attempt:attempt+1,
     candidate:usable?candidate:null,errors:[...new Set(errors)],review};
 }
 // Avoid sending the same patient, session and instrument objects twice.

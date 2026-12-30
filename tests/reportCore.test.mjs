@@ -104,17 +104,19 @@ test('both types of rejection share two corrections, preserving the snapshot, er
   step=reportStep(step,accepted,snapshot);
   assert.equal(step.stage,'ready');assert.equal(step.attempt,3);
 });
-test('three rejected reviews stop with flagged draft, no professional closing or Word export',async()=>{
+test('three rejected reviews return errors without a draft, preview or export',async()=>{
   let step=initial;
   for(let i=1;i<=3;i++){
     step=reportStep(step,valid(),snapshot);
     assert.equal(step.attempt,i);
     step=reportStep(step,rejected,snapshot);
   }
-  assert.equal(step.stage,'failed');assert.deepEqual(step.candidate,valid());
+  assert.equal(step.stage,'failed');assert.equal(step.candidate,null);
+  assert.deepEqual(step.errors,['Histórico incompleto.']);
   assert.throws(()=>reportStep(step,valid(),snapshot));
   const report={status:'failed',document:step.candidate,source_snapshot:snapshot};
-  assert.ok(!reportBlocks(report).some(b=>b.signature||b.text==='Termo de entrega'));
+  assert.deepEqual(reportBlocks(report),[]);
+  assert.deepEqual(reportBlocks({...report,document:valid(),validation:{has_draft:true}}),[]);
   const {createReportDocument}=await import('../lib/reportDocx.mjs');
   assert.throws(()=>createReportDocument(report),/não foi validada/);
 });
@@ -155,4 +157,13 @@ test('review checks limitations separately from printable clinical prose',()=>{
   assert.match(prompt.instructions,/internos e nunca são impressos/);
   const blocks=reportBlocks({status:'ready',document:d,source_snapshot:snapshot,completed_at:'2026-12-30'});
   assert.ok(!blocks.some(b=>b.text?.includes(d.limitations[0])));
+});
+
+test('a final deterministic rejection keeps the specific error and discards the text',()=>{
+  const bad=valid();
+  bad.conclusion[0].text='Percentil 99.';
+  const step=reportStep({stage:'generating',attempt:3},bad,snapshot);
+  assert.equal(step.stage,'failed');
+  assert.equal(step.candidate,null);
+  assert.deepEqual(step.errors,['Número sem evidência: 99']);
 });

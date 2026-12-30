@@ -5,8 +5,7 @@ import { reportBlocks, reportFilename } from '../lib/reportContent.mjs';
 import { InstrumentTable } from './InstrumentTables';
 import CustomInstrumentResult from './CustomInstrumentResult';
 const active=report=>['generating','reviewing'].includes(report?.status);
-const draft=r=>r?.status==='failed'&&r.validation?.has_draft===true;
-const viewable=r=>r?.status==='ready'||draft(r);
+const viewable=r=>r?.status==='ready';
 const stamp=value=>new Date(value).toLocaleString('pt-BR');
 async function invoke(body){
   const {data,error}=await supabase.functions.invoke('report-ai',{body});
@@ -17,19 +16,22 @@ export default function ReportPanel({patientId,beforeGenerate,conclusion,onConcl
   const [versions,setVersions]=useState([]),[selectedId,setSelectedId]=useState(''),[report,setReport]=useState(null);
   const [job,setJob]=useState(null),[loading,setLoading]=useState(true),[starting,setStarting]=useState(false),[downloading,setDownloading]=useState(false);
   const [error,setError]=useState(''),[warning,setWarning]=useState(''),[stale,setStale]=useState(false);
+  const readyVersions=versions.filter(viewable);
+  const failure=versions[0]?.status==='failed'&&!job&&!starting?versions[0]:null;
   const mounted=useRef(true),requestId=useRef(null);
   const refresh=useCallback(async(preferred)=>{
     const {data,error}=await supabase.from('psico_reports').select('id,status,source_hash,created_at,completed_at,error_message,validation,model').eq('patient_id',patientId).order('created_at',{ascending:false}).limit(50);
     if(error)throw new Error('Não foi possível carregar os laudos.');
     if(!mounted.current)return;
     setVersions(data||[]);setJob((data||[]).find(active)||null);
-    if(preferred)setSelectedId(preferred);else setSelectedId(prev=>prev||(data||[]).find(viewable)?.id||'');
+    if(data?.[0]?.status==='failed')setSelectedId('');
+    else setSelectedId(prev=>preferred||prev||data?.find(viewable)?.id||'');
   },[patientId]);
   useEffect(()=>{mounted.current=true;void refresh().catch(e=>setError(e.message)).finally(()=>setLoading(false));return()=>{mounted.current=false;};},[refresh]);
   useEffect(()=>{
     let cancelled=false;setReport(null);setStale(false);
     if(!selectedId)return;
-    void supabase.from('psico_reports').select('*').eq('id',selectedId).eq('patient_id',patientId).single().then(({data,error})=>{
+    void supabase.from('psico_reports').select('*').eq('id',selectedId).eq('patient_id',patientId).eq('status','ready').single().then(({data,error})=>{
       if(cancelled)return;if(error){setError('Não foi possível abrir esta versão.');return;}setReport(data);
     });return()=>{cancelled=true;};
   },[selectedId,patientId]);
@@ -46,7 +48,7 @@ export default function ReportPanel({patientId,beforeGenerate,conclusion,onConcl
         const data=await invoke({action:'poll',report_id:job.id});if(cancelled)return;
         failures=0;
         setJob(active(data.report)?data.report:null);setWarning(data.warning||'');
-        if(!active(data.report)){await refresh(viewable(data.report)?data.report.id:undefined);if(data.report.status==='failed'&&!draft(data.report))setError(data.report.error_message||'Esta versão não passou na validação.');return;}
+        if(!active(data.report)){await refresh(viewable(data.report)?data.report.id:undefined);return;}
       }catch(e){
         if(cancelled)return;
         failures++;
@@ -67,7 +69,6 @@ export default function ReportPanel({patientId,beforeGenerate,conclusion,onConcl
       requestId.current ||= crypto.randomUUID();
       const data=await invoke({action:'generate',patient_id:patientId,request_id:requestId.current});
       if(!mounted.current)return;requestId.current=null;
-      if(data.report.status==='failed'&&!draft(data.report))setError(data.report.error_message);
       await refresh(viewable(data.report)?data.report.id:undefined);
     }catch(e){if(mounted.current)setError(e.message);}finally{if(mounted.current)setStarting(false);}
   }
@@ -85,11 +86,10 @@ export default function ReportPanel({patientId,beforeGenerate,conclusion,onConcl
       <div className="cardbody">
         {error&&<p role="alert" className="report-error">{error}</p>}{warning&&<p role="status" className="report-warning">{warning}</p>}
         {job&&<div className="report-progress" role="status"><span className="report-spinner"/><div><b>{job.status==='reviewing'?'Revisando a fidelidade clínica…':'Redigindo e conferindo o laudo…'}</b><p>Isso pode levar alguns minutos. Você pode mudar de seção; o acompanhamento será retomado ao abrir o laudo.</p>{job.validation?.attempt>1&&<p>Correção {job.validation.attempt-1} de 2</p>}</div></div>}
-        {!!versions.length&&<label className="field"><span>Versões do laudo</span><select aria-label="Versões do laudo" value={selectedId} onChange={e=>setSelectedId(e.target.value)}><option value="">Selecione uma versão</option>{versions.filter(viewable).map(r=><option key={r.id} value={r.id}>{draft(r)?'Rascunho não aprovado — ':''}{stamp(r.completed_at||r.created_at)}</option>)}</select></label>}
-        {versions.filter(v=>v.status==='failed'&&!draft(v)&&!versions.some(r=>r.status==='ready'&&r.source_hash===v.source_hash)).slice(0,1).map(v=><details className="report-validation" key={v.id}><summary>Geração não concluída — {stamp(v.created_at)}</summary><p>{v.error_message}</p>{v.validation?.errors?.map((text,i)=><p key={i}>{text}</p>)}</details>)}
-        {draft(report)&&<div className="report-warning" role="alert">
-          <strong>{report.error_message}</strong>
-          <ul>{report.validation.errors.map((issue,i)=><li key={i}>{issue}</li>)}</ul>
+        {!!readyVersions.length&&<label className="field"><span>Versões do laudo</span><select aria-label="Versões do laudo" value={selectedId} onChange={e=>setSelectedId(e.target.value)}><option value="">Selecione uma versão</option>{readyVersions.map(r=><option key={r.id} value={r.id}>{stamp(r.completed_at||r.created_at)}</option>)}</select></label>}
+        {failure&&<div role="alert" className="report-error">
+          <strong>{failure.error_message||'Não foi possível gerar o laudo.'}</strong>
+          {!!failure.validation?.errors?.length&&<ul>{failure.validation.errors.map((message,i)=><li key={i}>{message}</li>)}</ul>}
         </div>}
         {report&&<>
           {stale&&<p className="report-warning" role="status">Os registros ou o modelo foram alterados após esta geração. Gere uma nova versão para incluir as alterações.</p>}
@@ -98,9 +98,8 @@ export default function ReportPanel({patientId,beforeGenerate,conclusion,onConcl
       </div>
     </div>
     <details className="card report-tools report-clinician-notes"><summary>Conclusão registrada pela profissional</summary><div className="cardbody"><label className="field"><span>Informações clínicas para considerar na próxima geração</span><textarea value={conclusion||''} onChange={e=>onConclusionChange(e.target.value)} rows={5}/></label><p className="muted">Salva automaticamente na ficha. Para incorporar alterações ao laudo, gere uma nova versão.</p></div></details>
-    {loading?<p role="status">Carregando laudos…</p>:!report&&!job?<div className="card cardbody report-tools"><h3>{selectedId?'Abrindo versão…':'Seu laudo começa com os registros do paciente'}</h3><p>Use Gerar Laudo para criar uma versão com o modelo configurado. As versões anteriores são preservadas.</p></div>:null}
-    {viewable(report)&&report.document&&<article className={draft(report)?'paper report-tools':'paper'}>
-      {draft(report)&&<div className="report-warning"><strong>Rascunho não aprovado · Somente para revisão profissional</strong></div>}
+    {loading?<p role="status">Carregando laudos…</p>:!report&&!job&&!failure?<div className="card cardbody report-tools"><h3>{selectedId?'Abrindo versão…':'Seu laudo começa com os registros do paciente'}</h3><p>Use Gerar Laudo para criar uma versão com o modelo configurado. As versões anteriores são preservadas.</p></div>:null}
+    {viewable(report)&&report.document&&<article className="paper">
       {reportBlocks(report).map((block,i)=>block.type==='heading'?(block.level===1?<h1 key={i}>{block.text}</h1>:block.level===2?<h2 key={i}>{block.text}</h2>:<h3 key={i}>{block.text}</h3>):block.type==='table'?<InstrumentTable key={i} table={block.table} readOnly/>:block.type==='custom-result'?<CustomInstrumentResult key={i} result={block.result} readOnly/>:<p key={i} className={(block.metadata?'report-meta-line ':'')+(block.signature?'report-signature':'')}>{block.text}</p>)}</article>}
   </div>;
 }

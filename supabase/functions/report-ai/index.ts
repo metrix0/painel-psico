@@ -138,9 +138,9 @@ Deno.serve(async(req:Request)=>{
     if(errors.length)await logEvent(admin,report.id,state.stage,'validation_failed',{attempt:state.attempt,errors,review,usage});
     if(stage==='failed'){
       const failed=await result(admin.from('psico_reports').update({
-        status:'failed',document:candidate,
-        error_message:candidate?'Rascunho não aprovado após duas correções. Confira as pendências.':'Não foi possível validar a estrutura ou a identificação do laudo.',
-        validation:{version:REPORT_VERSION,errors,review,attempt,has_draft:!!candidate},usage,completed_at:new Date().toISOString()
+        status:'failed',document:null,
+        error_message:'Falha na validação do laudo após duas correções.',
+        validation:{version:REPORT_VERSION,errors,attempt},usage,completed_at:new Date().toISOString()
       }).eq('id',report.id).select('*').single());
       report=failed;
       await admin.rpc('psico_report_job_put',{p_report_id:report.id,p_state:{stage:'failed'}});
