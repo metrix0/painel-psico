@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reportStep, generationPrompt, makeSnapshot, sourceHash, validateReport, REPORT_VERSION, extractResponse, documentSchema } from '../supabase/functions/_shared/reportCore.mjs';
+import { reportStep, reviewPrompt, generationPrompt, makeSnapshot, sourceHash, validateReport, REPORT_VERSION, extractResponse, documentSchema } from '../supabase/functions/_shared/reportCore.mjs';
 import { reportBlocks } from '../lib/reportContent.mjs';
 const raw={patient:{id:'p',name:'Paciente fictício',birth_date:'2015-02-03',anamnese:{motivo:'Dificuldade escolar. Registro de 3 tarefas.'}},sessions:[{id:'s1',occurred_on:'2026-10-01',duration_minutes:50,notes:'Entrevista'},{id:'s2',occurred_on:'2026-10-08',duration_minutes:40,notes:''}],instruments:[{id:'i1',name:'Questionário',status:'Pendente',tables:[]}],forms:[{id:'f1',answers:{a:'Resposta familiar'}}],settings:{}};
 const snapshot=makeSnapshot(raw);
@@ -145,4 +145,14 @@ test('quoted duration and frequency phrases support all and only their complete 
     d.numeric_claims[0].literal=fake;
     assert.match(validateReport(d,s).join(),/Evidência numérica inválida/);
   }
+});
+
+test('review checks limitations separately from printable clinical prose',()=>{
+  const d=valid();
+  d.limitations=['Informação interna sobre a disponibilidade dos registros.'];
+  const prompt=reviewPrompt(snapshot,d);
+  assert.deepEqual(JSON.parse(prompt.input).document.limitations,d.limitations);
+  assert.match(prompt.instructions,/internos e nunca são impressos/);
+  const blocks=reportBlocks({status:'ready',document:d,source_snapshot:snapshot,completed_at:'2026-12-30'});
+  assert.ok(!blocks.some(b=>b.text?.includes(d.limitations[0])));
 });
