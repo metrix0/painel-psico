@@ -133,3 +133,16 @@ test('review must be well formed with valid references and no blocking errors',(
   }
   assert.equal(reportStep(step,{passed:true,issues:[{message:'Teste',severity:'warning',source_refs:['patient']}]},snapshot).stage,'ready');
 });
+
+test('quoted duration and frequency phrases support all and only their complete values',()=>{
+  const note='Há 20 anos.\nDurante 2 anos, 1 x ao dia. De 33 aos 40 anos.';
+  const s=makeSnapshot({...raw,patient:{...raw.patient,anamnese:{note}}});
+  const d=valid();
+  d.demand[0].text=note;
+  d.numeric_claims=['20 anos','2 anos','1 x ao dia','33 aos 40 anos'].map(literal=>({literal,quote:note,source_ref:'patient'}));
+  assert.deepEqual(validateReport(d,s),[]);
+  for(const fake of ['0 anos','1 x por semana','33 aos 45 anos','uma vez ao dia']){
+    d.numeric_claims[0].literal=fake;
+    assert.match(validateReport(d,s).join(),/Evidência numérica inválida/);
+  }
+});
